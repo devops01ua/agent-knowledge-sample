@@ -48,6 +48,11 @@ an editor here, and these are the house rules. `CLAUDE.md` is a symlink to this 
 - `expires` defaults to 180 days. Knowledge about infrastructure rots.
 - No secrets, tokens, internal host names or personal data. Ever.
 - Ask the human before you write. Then `acme-kb capture <id>` and open a pull request.
+- Exception: an agent with no git (a cloud agent) writes only through the MCP tool
+  `kb_propose` (or `kb_propose_batch` for an audit run). It sends fields; the server sets
+  `author`, `agent`, `confidence: assumed` and `status: open`, and opens a draft pull request on
+  `agent/<id>`. Never use another tool to create a branch or a pull request for a record. A
+  reviewer raises `confidence` to verified only if somebody observed it.
 
 ## Search, for scripts and for the record
 

@@ -130,7 +130,7 @@ const INFO={
   compass:["project repos","Each has an AGENTS.md next to the code: why the repo exists, the commands that matter, the traps, what it provides and consumes."],
   live:["live systems","Clusters, dashboards, the human wiki and tickets. The familiar reads them through MCP; the Chronicle points to them, it does not copy them."],
   ci:["CI agents","A checkout of the Chronicle and the same CLI with --json on a runner that has python and git. No MCP needed."],
-  hosted:["hosted ops agent","It cannot run a CLI, so it gets an export after every merge. A small read-only MCP server only if the export is not enough."]};
+  hosted:["hosted ops agent","It cannot run a CLI, so it gets an export after every merge, or the MCP server: read tools, and kb_propose to send a new finding as a draft pull request."]};
 const FLOWS=[
   ["Overview",[],[],"The four zones and how they talk to each other. Pick a flow to follow it.",[]],
   ["Set up a laptop",["plugin","agent","clone","cli","skills"],["install"],"One plugin, one skill run.",[

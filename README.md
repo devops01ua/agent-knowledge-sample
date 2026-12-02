@@ -6,7 +6,9 @@ engineer's agent can read tomorrow morning.
 
 It is the companion repo of three articles: "The Chronicle of the Tower" (tag `article-1`),
 "The Chronicle Learns to Search" (`article-2`) and "The Chronicle Gets a Librarian"
-(`article-3`: `get`, `list`, `related`, ranking by meaning, an MCP server and the eval). It is the second half of
+(`article-3`: `get`, `list`, `related`, ranking by meaning, an MCP server and the eval). Since 0.4.0 a
+cloud agent with no git can also write: `kb_propose` turns fields into a record, a branch and a draft
+pull request (see "An agent that writes" below). It is the second half of
 [agent-plugins-sample](https://github.com/devops01ua/agent-plugins-sample), which holds
 the tools the agents work with. Everything here is a sample: the systems, names and
 records are made up.
@@ -27,7 +29,7 @@ memory/incidents/    what broke, why, what fixed it
 templates/           one template per record type, plus the compass for code repos
 .agents/skills/      five skills: knowledge, capture, ingest, lint, start-task
 tools/acme_kb/       the acme-kb CLI (standard library only)
-mcp/server.py        the same functions as four MCP tools (needs the `mcp` package)
+mcp/server.py        the same functions as four MCP read tools, plus kb_propose and kb_propose_batch
 eval/                questions with ground truth from the repo, and a harness that asks a headless agent
 scripts/check.sh     the gate, also run in CI
 ```
@@ -89,6 +91,7 @@ confidence is honest, there are no secrets.
 | `acme-kb new finding\|decision\|incident "<summary>"` | a record from its template with the next id |
 | `acme-kb validate` | schema, dead links, required sections; expired open records as warnings |
 | `acme-kb capture <id>` | validate that record and commit it on `capture/<id>` |
+| `acme-kb propose <items.json> --title T [--branch agent/x] [--no-push]` | the agent write path from a file: records from fields, a branch `agent/<id>`, a draft pull request |
 | `acme-kb gen-index` | write a local `index.md` (system map) and `index-full.md` (every record), not tracked |
 | `acme-kb init-repo <path>` | add an `AGENTS.md` compass to a code repository |
 
@@ -137,8 +140,58 @@ ACME_KB_MCP_TOKEN=... python mcp/server.py --http     # a shared server, bearer 
 Four tools over the same functions: `kb_search` (terms as a list, enums for type and status),
 `kb_get`, `kb_list`, `kb_related`. Answers are `key: value` lines, not JSON: for the same
 answers indented JSON cost a third more tool output. Every call logs one JSON line (tool,
-caller, parameters, paths, bytes, latency), never page text. Writes do not go through it:
-a record is still a branch and a pull request.
+caller, parameters, paths, bytes, latency), never page text.
+
+## An agent that writes
+
+A cloud agent (an incident bot, a weekly audit agent) has no clone and no git, and a GitHub or
+GitLab integration that can open a branch and a pull request but cannot commit a file leaves
+the pull request empty. So the server writes for it, and the agent sends only fields:
+
+```text
+kb_propose(kind="finding", fields={summary, symptom, root_cause, fix, evidence, systems, repos},
+           body="... [[wiki/systems/gitops-server]]", title="KB: ...")
+```
+
+`tools/acme_kb/propose.py` then:
+
+1. fetches `main` and the open `agent/*` branches, and takes the next free id;
+2. works in a throwaway worktree of `origin/main`, so the server's checkout never changes;
+3. builds the record from its template and forces what an agent may not choose: `author` and
+   `agent`, `confidence: assumed`, `status: open`. A line break in a value is refused, so it
+   cannot smuggle in a `confidence: verified` line;
+4. runs the same schema check as the gate; the errors go back to the agent to fix and retry;
+5. commits as the agent on `agent/<id>`, pushes, and opens a **draft** pull request through
+   the GitHub API (`ACME_KB_GIT_TOKEN`); without a token it returns the compare URL.
+
+`kb_propose_batch` puts several items on one branch, for an audit run: new records, and edits
+of `status`, `expires` or `superseded_by` on records already on `main`, each with a one-line
+note of what showed it, appended to the body as `Audit <date> (<agent>): ...`. A changed fact
+is a new record, not an edit. Only a human raises `confidence`, and only a human merges.
+
+```bash
+# a shared server: readers get ACME_KB_MCP_TOKEN, the writing agent ACME_KB_MCP_WRITE_TOKEN
+ACME_KNOWLEDGE_HOME=~/kb-clone ACME_KB_MCP_TOKEN=... ACME_KB_MCP_WRITE_TOKEN=... \
+ACME_KB_GIT_TOKEN=github_pat_... ACME_KB_AGENT=ops-agent python mcp/server.py --http
+
+# or try the same path without MCP, on your fork
+acme-kb propose finding.json --title "KB: nightly batch backs up the queue"
+```
+
+The read token gets `refused: this client may read only`. The server allows
+`ACME_KB_PROPOSE_MAX_PER_DAY` proposals (10) and `ACME_KB_PROPOSE_MAX_BATCH` items (40); a
+refused or invalid call tells the agent to put the record in its answer instead. The token in
+`ACME_KB_GIT_TOKEN` is a fine-grained token on this one repo with contents and pull requests
+write; it travels as git config in the environment, never in a command line.
+
+What we learned running it against a real cloud agent:
+- give the write token a role that can **read** the repo too: a token that may push but not
+  fetch fails on the first `git fetch` with a 403;
+- tell the agent in its instructions that `kb_propose` is the only way to write, and name the
+  integration's own branch and pull request tools as forbidden for this: the first live run
+  tried to open a branch with them before calling `kb_propose`;
+- a weekly audit agent needs a way to say "checked, unchanged" and a clear meaning of "fixed",
+  or it ends every run with a report and no pull request.
 
 ## Eval
 
@@ -152,7 +205,9 @@ On a sample this small the numbers say little; run it on your own repo.
 
 - Without `--kb` search knows words and word forms, not meaning: `nightmode` will not find
   `night mode` unless a page lists it in `aliases`.
-- The MCP server has one shared token; per-person identity is up to your gateway.
+- The MCP server has one read token and one write token; per-person identity is up to your gateway.
+- The write path opens draft pull requests on GitHub; on GitLab use push options instead
+  (`-o merge_request.create -o merge_request.draft`) in `propose.py`.
 - The gate checks the form. Contradictions between pages are found by a person with an
   agent, once a month (the `lint` skill).
 - `setup` links skills; a tool that ignores symlinked skills needs copies instead.

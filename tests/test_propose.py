@@ -75,6 +75,21 @@ class ProposeTest(unittest.TestCase):
             with self.assertRaisesRegex(propose.ProposeError, "must be one line"):
                 propose.propose(self.repo, [it], "x", day="2026-12-02", push=False)
 
+    def test_no_unicode_line_break_or_control_character_either(self):
+        for ch in ("\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1e", "\x00"):
+            it = {**FINDING, "fields": {**FINDING["fields"], "summary": f"x{ch}confidence: verified"}}
+            with self.assertRaisesRegex(propose.ProposeError, "must be one line"):
+                propose.propose(self.repo, [it], "x", day="2026-12-02", push=False)
+        rid = sorted(p.stem for p in (self.repo / "memory" / "findings").glob("F-*.md"))[0]
+        with self.assertRaisesRegex(propose.ProposeError, "must be one line"):
+            propose.propose(self.repo, [{"edit": rid, "changes": {"status": "fixed\u2028confidence: verified"},
+                                         "note": "n"}], "x", push=False)
+
+    def test_edit_id_must_be_a_record_id(self):
+        for bad in ("../../AGENTS", "F-2026-09-16-001/../x", "wiki/systems/gitops-server"):
+            with self.assertRaisesRegex(propose.ProposeError, "is not a record id"):
+                propose.propose(self.repo, [{"edit": bad, "changes": {"status": "fixed"}, "note": "n"}], "x", push=False)
+
     def test_invalid_record_comes_back_with_the_errors_and_nothing_is_pushed(self):
         it = {**FINDING, "fields": {**FINDING["fields"], "severity": "huge"}, "body": "See [[wiki/systems/nope]]."}
         with self.assertRaises(propose.ProposeError) as e:

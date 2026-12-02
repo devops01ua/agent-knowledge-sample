@@ -87,6 +87,13 @@ def _value(key, v):
     return '"' + str(v).replace('"', "'") + '"'
 
 
+def _one_line(text):
+    """No line break of any kind and no control character. The frontmatter parser splits with
+    str.splitlines(), which also breaks on \\u2028, \\x85, \\x0b and others, so checking for \\n
+    and \\r alone would still let a value add a line of its own."""
+    return len(text.splitlines()) <= 1 and not any(ord(c) < 32 or 0x7f <= ord(c) <= 0x9f for c in text)
+
+
 def _single_line(where, fields):
     """A value with a line break would add a line of its own to the frontmatter, and with it a key
     the agent may not set (`confidence: verified`)."""
@@ -94,7 +101,7 @@ def _single_line(where, fields):
         for x in (v if isinstance(v, list) else [v]):
             if not isinstance(x, (str, int, float)) or isinstance(x, bool):
                 raise ProposeError(f"{where}: {k} must be text or a list of text")
-            if "\n" in str(x) or "\r" in str(x):
+            if not _one_line(str(x)):
                 raise ProposeError(f"{where}: {k} must be one line; put longer text in the body")
 
 
@@ -154,10 +161,15 @@ def new_record(work, kind, fields, body, day, taken):
     for k, v in forced.items():
         if meta.get(k) != v:
             raise ProposeError(f"{path.name}: {k} must be {v}")
+    extra = set(meta) - set(records.parse(work / "templates" / f"{kind}.md").meta) - NEW_FIELDS[kind]
+    if extra:
+        raise ProposeError(f"{path.name}: unexpected fields {sorted(extra)}")
     return path
 
 
 def _find(work, rid):
+    if not records.ID.match(rid):
+        raise ProposeError(f"{rid!r} is not a record id (F-YYYY-MM-DD-NNN)")
     for spec in records.KINDS.values():
         p = work / spec["dir"] / f"{rid}.md"
         if spec["prefix"] and p.is_file():
@@ -175,7 +187,7 @@ def edit_record(work, rid, changes, note, day):
     if not changes:
         raise ProposeError(f"{rid}: no change given")
     _single_line(rid, changes)
-    if not note.strip() or "\n" in note:
+    if not note.strip() or not _one_line(note):
         raise ProposeError(f"{rid}: note is required, one line: what showed it (file and line, commit, PR)")
     path = _find(work, rid)
     rel = path.relative_to(work).as_posix()
@@ -186,7 +198,12 @@ def edit_record(work, rid, changes, note, day):
         _set(lines, k, v)
     _set(lines, "updated", day)
     body = body.rstrip("\n") + f"\n\nAudit {day} ({agent_name()}): {note.strip()}\n"
+    before = records.parse(path).meta
     path.write_text("---\n" + "\n".join(lines) + "\n---\n" + body.lstrip("\n"))
+    after = records.parse(path).meta
+    changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+    if changed - set(changes) - {"updated"}:
+        raise ProposeError(f"{rid}: the edit changed more than asked: {sorted(changed - set(changes) - {'updated'})}")
     return path
 
 
